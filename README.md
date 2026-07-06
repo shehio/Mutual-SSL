@@ -13,7 +13,7 @@ TLS is the successor of SSL.
 In one way ssl, only the authentication of the server is being verified, while in mutual ssl the authenticity of the two parties are. 
  
 * What’s the difference between keystore and trust store?  
-The key store saves your private keys, while the trust store save the certificates from parties you trust. 
+The key store saves your private keys, while the trust store saves the certificates from parties you trust. 
  
 * What’s the difference between a public key, and a certificate?  
 A certificate contains a public key. The certificate, in addition to the public key, contains additional information, such as issuer, what it's supposed to be used for, and any other type of metadata. Typically a certificate is itself signed with a private key that verifies its authenticity.
@@ -38,7 +38,7 @@ openssl req -newkey rsa:2048 -sha256 -nodes -keyform PEM -keyout CA.key -x509 -d
 * *req* : certificate generating command in openssl.  
 * *nodes* : if this option is specified then if a private key is created it will not be encrypted.  
 * *keyform* : either PEM or DER.  
-* *x509* : this option outputs a self signed certificate instead of a certificate request. This is typically used to generate a test certificate or a self signed root CA.  It has properties like:   **days** until expiration or **outform** either PEM or DER.  
+* *x509* : this option outputs a self signed certificate instead of a certificate request. This is typically used to generate a test certificate or a self signed root CA.  It has properties like:   **days** until expiration or **outform** either PEM or DER.  
 * *sha256* : sign with SHA-256. Older openssl versions defaulted to SHA-1, which browsers no longer accept.  
 
 ```
@@ -251,7 +251,7 @@ SSLCACertificateFile /home/ubuntu/CA.crt
 ```
 service apache2 restart 
 ```  
-This shan’t be reachable from unless you import the p12 file to your browser, you can do so in chrome from settings and in your certificates, you can import client.p12 file. 
+This shan’t be reachable unless you import the p12 file to your browser, you can do so in chrome from settings and in your certificates, you can import client.p12 file. 
  
 ### How does this fit into Java?  
 ### One way ssl:   
@@ -265,11 +265,11 @@ Equivalent to adding the p12 file to the certificates in the browser: import the
 ```
 keytool -importkeystore -destkeystore keystore.jks -srckeystore client.p12 -srcstoretype pkcs12 
 ```  
-Index: 
-* In cryptography, X.509 is an important standard for a public key infrastructure (PKI) to manage digital certificates[1] and public-key encryption and a key part of the Transport Layer Security protocol used to secure web and email communication 
-* A public key infrastructure (PKI) is a set of roles, policies, and procedures needed to create, manage, distribute, use, store, and revoke digital certificates[1] and manage public-key encryption. The purpose of a PKI is to facilitate the secure electronic transfer of information for a range of network activities such as e-commerce, internet banking and confidential email. 
+## Index: 
+* In cryptography, X.509 is an important standard for a public key infrastructure (PKI) to manage digital certificates[1] and public-key encryption and a key part of the Transport Layer Security protocol used to secure web and email communication 
+* A public key infrastructure (PKI) is a set of roles, policies, and procedures needed to create, manage, distribute, use, store, and revoke digital certificates[1] and manage public-key encryption. The purpose of a PKI is to facilitate the secure electronic transfer of information for a range of network activities such as e-commerce, internet banking and confidential email. 
 * Difference between PEM and DER is that the first encodes in base64 (it's an encoding, not encryption), while the latter encodes in binary, the default format in openssl is PEM. 
-* PKCS#12 or PFX format is a binary format for storing the server certificate, any intermediate certificates, and the private key into a single encryptable file.  
+* PKCS#12 or PFX format is a binary format for storing the server certificate, any intermediate certificates, and the private key into a single encryptable file.  
 * The default trust store for java is for java 8, and on mac: 
 
 ``` 
@@ -281,11 +281,11 @@ JAVAHOME=/Library/Java/JavaVirtualMachines/jdk1.8.0_74.jdk/Contents/Home
 ```  
 
 ## References: 
-* [Certificates in ubuntu.](https://help.ubuntu.com/lts/serverguide/certificates-and-security.html)  
-* [How do I create a self-signed SSL certificate?](http://askubuntu.com/questions/49196/how-do-i-create-a-self-signed-ssl-certificate)  
-* [Certificates and Public Keys.](https://msdn.microsoft.com/en-us/library/windows/desktop/aa376502.aspx)  
-* [openssl Request.](https://www.openssl.org/docs/manmaster/apps/req.html)  
+* [Certificates in ubuntu.](https://documentation.ubuntu.com/server/explanation/security/certificates/)  
+* [How do I create a self-signed SSL certificate?](https://askubuntu.com/questions/49196/how-do-i-create-a-self-signed-ssl-certificate)  
+* [Certificates and Public Keys.](https://learn.microsoft.com/en-us/windows/win32/seccrypto/certificates-and-public-keys)  
+* [openssl Request.](https://docs.openssl.org/master/man1/openssl-req/)  
 * [2 Way SSL with example.](https://prasenjitdas235.blogspot.com/2014/11/2-way-ssl-with-example.html?showComment=1471532549494#c769944397867855572)  
-* [Importing the private-key/public-certificate pair in the Java KeyStore.](http://stackoverflow.com/questions/17695297/importing-the-private-key-public-certificate-pair-in-the-java-keystore)  
-* [Why does Chrome on 1 computer say my certificate is invalid/insecure?](http://serverfault.com/questions/684736/why-does-chrome-on-1-computer-say-my-certificate-is-invalid-insecure)  
+* [Importing the private-key/public-certificate pair in the Java KeyStore.](https://stackoverflow.com/questions/17695297/importing-the-private-key-public-certificate-pair-in-the-java-keystore)  
+* [Why does Chrome on 1 computer say my certificate is invalid/insecure?](https://serverfault.com/questions/684736/why-does-chrome-on-1-computer-say-my-certificate-is-invalid-insecure)  
 
