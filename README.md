@@ -30,7 +30,7 @@ Let’s work in an empty directory (say: ~/ssl_keys)
 * Create a self-signed certificate authority (a private key pair):
  
 ``` 
-openssl req -newkey rsa:2048 -nodes -keyform PEM -keyout CA.key -x509 -days 365 -outform PEM -out CA.crt 
+openssl req -newkey rsa:2048 -sha256 -nodes -keyform PEM -keyout CA.key -x509 -days 365 -outform PEM -out CA.crt 
 ```
 
 ### options meaning:
@@ -39,6 +39,7 @@ openssl req -newkey rsa:2048 -nodes -keyform PEM -keyout CA.key -x509 -days 365 
 * *nodes* : if this option is specified then if a private key is created it will not be encrypted.  
 * *keyform* : either PEM or DER.  
 * *x509* : this option outputs a self signed certificate instead of a certificate request. This is typically used to generate a test certificate or a self signed root CA.  It has properties like:   **days** until expiration or **outform** either PEM or DER.  
+* *sha256* : sign with SHA-256. Older openssl versions defaulted to SHA-1, which browsers no longer accept.  
 
 ```
 Generating a 2048 bit RSA private key 
@@ -76,6 +77,8 @@ openssl genrsa -out server.key 2048
 openssl req -new -key server.key -out server.req 
 ```  
 
+Note: modern browsers ignore the Common Name and require a subjectAltName extension matching the host. If your openssl is 1.1.1 or newer, add ``` -addext "subjectAltName = DNS:your.host.name" ``` (or ``` IP:x.x.x.x ```) to the command above.  
+
 * See what we’ve got now:  
 
 ``` 
@@ -86,7 +89,7 @@ CA.crt  CA.key  server.key  server.req
 * Actually sign the server key by the CA:  
 
 ```
-openssl x509 -req -in server.req -CA CA.crt -CAkey CA.key -set_serial 0x3E8  -extensions server -days 365 -outform PEM -out server.crt 
+openssl x509 -req -sha256 -in server.req -CA CA.crt -CAkey CA.key -set_serial 0x3E8 -days 365 -outform PEM -out server.crt 
 ```  
 
 * See what we’ve got now:  
@@ -108,6 +111,12 @@ openssl genrsa -out client.key 2048
 openssl req -new -key client.key -out client.req 
 ```
 
+* And sign the client request by the CA (note the different serial number, two certificates issued by the same CA must not share one):  
+
+``` 
+openssl x509 -req -sha256 -in client.req -CA CA.crt -CAkey CA.key -set_serial 0x3E9 -days 365 -outform PEM -out client.crt 
+```
+
 * See what we’ve got:  
 
 ``` 
@@ -115,10 +124,10 @@ ls
 CA.crt  CA.key  client.crt  client.key  client.req  server.crt  server.key  server.req 
 ```  
 
-* Generate the p12 (or pkcs12) file (compact file containing both the private key, and CA): 
+* Generate the p12 (or pkcs12) file (compact file containing the private key, the client certificate, and the CA certificate): 
 
 ``` 
-openssl pkcs12 -export -inkey client.key -in client.crt -out client.p12 
+openssl pkcs12 -export -inkey client.key -in client.crt -certfile CA.crt -out client.p12 
 Enter Export Password: 
 Verifying - Enter Export Password:
 ```  
@@ -212,7 +221,7 @@ SSLCertificateKeyFile /home/ubuntu/CA.key
 service apache2 restart  
 ```  
 
-We can trust the address from the web browser, if we add the CA.crt from the web browser (for chrome this can’t be trusted anyway at least because it’s using sha1: more on that in the reference)  
+We can trust the address from the web browser, if we add the CA.crt from the web browser (chrome may still refuse to trust it, e.g. if the certificate was signed with sha1 or lacks a matching subjectAltName: more on that in the reference)  
 
 * Now, let’s use https (ssl) using the server key, experiencing the certificate chaining here by modifying the same properties again in ``` /etc/apache2/sites-enabled/default-ssl.conf ```, and add the CA:    
 
@@ -259,7 +268,7 @@ keytool -importkeystore -destkeystore keystore.jks -srckeystore client.p12 -srcs
 Index: 
 * In cryptography, X.509 is an important standard for a public key infrastructure (PKI) to manage digital certificates[1] and public-key encryption and a key part of the Transport Layer Security protocol used to secure web and email communication 
 * A public key infrastructure (PKI) is a set of roles, policies, and procedures needed to create, manage, distribute, use, store, and revoke digital certificates[1] and manage public-key encryption. The purpose of a PKI is to facilitate the secure electronic transfer of information for a range of network activities such as e-commerce, internet banking and confidential email. 
-* Difference between PEM and DER is that the first encodes in base64 and encrypts it, while the latter encodes in binary, the default format in openssl is PEM. 
+* Difference between PEM and DER is that the first encodes in base64 (it's an encoding, not encryption), while the latter encodes in binary, the default format in openssl is PEM. 
 * PKCS#12 or PFX format is a binary format for storing the server certificate, any intermediate certificates, and the private key into a single encryptable file.  
 * The default trust store for java is for java 8, and on mac: 
 
