@@ -33,6 +33,8 @@ Let’s work in an empty directory (say: ~/ssl_keys)
 openssl req -newkey rsa:2048 -sha256 -nodes -keyform PEM -keyout CA.key -x509 -days 365 -outform PEM -out CA.crt 
 ```
 
+Note: ``` -nodes ``` leaves CA.key unencrypted on disk. That is fine for a throwaway lab CA like this one, and it is why every command below can run without a passphrase prompt. Do not do it for a CA you actually rely on: drop ``` -nodes ``` there and the key is encrypted with a passphrase you are asked for at signing time.  
+
 ### options meaning:
 
 * *req* : certificate generating command in openssl.  
@@ -77,7 +79,7 @@ openssl genrsa -out server.key 2048
 openssl req -new -key server.key -out server.req 
 ```  
 
-Note: modern browsers ignore the Common Name and require a subjectAltName extension matching the host. If your openssl is 1.1.1 or newer, add ``` -addext "subjectAltName = DNS:your.host.name" ``` (or ``` IP:x.x.x.x ```) to the command above.  
+Note: modern browsers ignore the Common Name and require a subjectAltName extension matching the host. A request only *asks* for extensions; ``` openssl x509 -req ``` does not carry them into the certificate it signs. The subjectAltName has to be supplied again at signing time, which is what the extension file in the next step is for.  
 
 * See what we’ve got now:  
 
@@ -86,17 +88,36 @@ ls
 CA.crt  CA.key  server.key  server.req 
 ```  
 
-* Actually sign the server key by the CA:  
+* Write down the extensions the signed certificate has to carry. Without this file the certificate comes out with no subjectAltName and no basicConstraints, and modern clients reject it:  
+
+``` 
+cat > server.ext <<'EOF'
+basicConstraints = CA:FALSE
+keyUsage = digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:your.host.name
+EOF
+```  
+
+* Actually sign the server key by the CA (``` -extfile ``` is what puts the extensions above into the certificate):  
 
 ```
-openssl x509 -req -sha256 -in server.req -CA CA.crt -CAkey CA.key -set_serial 0x3E8 -days 365 -outform PEM -out server.crt 
+openssl x509 -req -sha256 -extfile server.ext -in server.req -CA CA.crt -CAkey CA.key -set_serial 0x3E8 -days 365 -outform PEM -out server.crt 
+```  
+
+Note: OpenSSL 3.x also has ``` -copy_extensions=copy ```, which copies the extensions out of the request instead. It is shorter, but LibreSSL — the ``` openssl ``` that ships with macOS — does not have the flag, and copying whatever the request asked for lets a request grant itself extensions the CA never intended (``` basicConstraints = CA:TRUE ``` among them). ``` -extfile ``` works on both and keeps the CA deciding what it issues.  
+
+* Check that the extensions really made it in:  
+
+``` 
+openssl x509 -in server.crt -noout -text 
 ```  
 
 * See what we’ve got now:  
 
 ``` 
 ls
-CA.crt  CA.key server.crt  server.key  server.req  
+CA.crt  CA.key  server.crt  server.ext  server.key  server.req  
 ```  
 
 * Do the same for the client as for the server, create the key:  
@@ -111,17 +132,27 @@ openssl genrsa -out client.key 2048
 openssl req -new -key client.key -out client.req 
 ```
 
+* Write the client’s extension file. Same idea as the server’s, with ``` clientAuth ``` instead of ``` serverAuth ``` and no subjectAltName, since a client certificate is not matched against a hostname:  
+
+``` 
+cat > client.ext <<'EOF'
+basicConstraints = CA:FALSE
+keyUsage = digitalSignature, keyEncipherment
+extendedKeyUsage = clientAuth
+EOF
+```  
+
 * And sign the client request by the CA (note the different serial number, two certificates issued by the same CA must not share one):  
 
 ``` 
-openssl x509 -req -sha256 -in client.req -CA CA.crt -CAkey CA.key -set_serial 0x3E9 -days 365 -outform PEM -out client.crt 
+openssl x509 -req -sha256 -extfile client.ext -in client.req -CA CA.crt -CAkey CA.key -set_serial 0x3E9 -days 365 -outform PEM -out client.crt 
 ```
 
 * See what we’ve got:  
 
 ``` 
 ls 
-CA.crt  CA.key  client.crt  client.key  client.req  server.crt  server.key  server.req 
+CA.crt  CA.key  client.crt  client.ext  client.key  client.req  server.crt  server.ext  server.key  server.req 
 ```  
 
 * Generate the p12 (or pkcs12) file (compact file containing the private key, the client certificate, and the CA certificate): 
@@ -136,7 +167,7 @@ Verifying - Enter Export Password:
 
 ``` 
 ls 
-CA.crt  CA.key  client.crt  client.key  client.p12  client.req  server.crt  server.key  server.req 
+CA.crt  CA.key  client.crt  client.ext  client.key  client.p12  client.req  server.crt  server.ext  server.key  server.req 
 ```  
 
 ## Spinning up an EC2 instance: 
@@ -202,28 +233,12 @@ make-ssl-cert generate-default-snakeoil --force-overwrite
 ```  
 
 ## Configuring Apache for mutual ssl: 
-* Copy the server key pair and the CA to our ec2 instance.  
-Note: We don’t need the requests any more, and even the private key for the certificate (we only used it to sign new certificates).  
+* Copy the server key pair (server.crt and server.key) and the CA **certificate** (CA.crt) to our ec2 instance.  
+Note: We don’t need the requests any more, and CA.key does not go on this machine either. It is the root of trust for everything here — whoever holds it can issue a certificate that every client in this setup will trust — so it stays on the machine you sign from, which is not the box facing the internet. Apache never needs it: it proves its own identity with server.key, and it only needs CA.crt to verify the certificates clients present.  
 I like to use the app cyberduck to transfer my keys around, otherwise use secure copy using your ec2 instance key.  
-* Change the keys, and the certs, for apache: 
-For starters let's use the root certificate, by it’s own without using any certificates chain. Actually to use the Root CA’s certificate, we’ll need it’s private key, so copy it as well. 
 Note: I copied the keys into the home directory for ubuntu.  
  
-* Modify those properties into the sites-available:  
-
-``` 
-SSLCertificateFile /home/ubuntu/CA.crt 
-SSLCertificateKeyFile /home/ubuntu/CA.key 
-```  
-* And as always, restart the server:
-
-```
-service apache2 restart  
-```  
-
-We can trust the address from the web browser, if we add the CA.crt from the web browser (chrome may still refuse to trust it, e.g. if the certificate was signed with sha1 or lacks a matching subjectAltName: more on that in the reference)  
-
-* Now, let’s use https (ssl) using the server key, experiencing the certificate chaining here by modifying the same properties again in ``` /etc/apache2/sites-enabled/default-ssl.conf ```, and add the CA:    
+* Change the keys, and the certs, for apache, by modifying these properties in ``` /etc/apache2/sites-enabled/default-ssl.conf ```. The server presents its own certificate and CA.crt is what the chain is built and verified against:  
 
 ``` 
 SSLCertificateFile /home/ubuntu/server.crt 
@@ -231,11 +246,13 @@ SSLCertificateKeyFile /home/ubuntu/server.key
 SSLCACertificateFile /home/ubuntu/CA.crt 
 ```  
 
-* Restart the server as usual:  
+* And as always, restart the server:
 
-``` 
-service apache2 restart 
+```
+service apache2 restart  
 ```  
+
+We can trust the address from the web browser, if we add the CA.crt from the web browser (chrome may still refuse to trust it, e.g. if the certificate was signed with sha1 or lacks a matching subjectAltName: more on that in the reference)  
 
 Then give it a visit from your browser, and shall be working again.  
  
