@@ -1,20 +1,3 @@
-Note: the export password is the only thing protecting the client's private key in this file, and the defaults are weak. On the macOS system LibreSSL 3.3.6 this guide assumes, the command above produces ``` pbeWithSHA1And40BitRC2-CBC ``` for the certificate bag and ``` pbeWithSHA1And3-KeyTripleDES-CBC ``` for the key, both at 2048 iterations. 40-bit RC2 is not meaningful protection.
-
-Worse, you cannot fix it from LibreSSL. ``` -keypbe ```, ``` -certpbe ``` and ``` -iter ``` are not supported (``` -iter ``` exits with ``` unknown option ```), and ``` -aes256 -macalg sha256 ``` is *accepted and silently ignored* — the output is still 40-bit RC2 at 2048 iterations, with no warning. Do this step with a real OpenSSL 3.x instead, where the flags take effect and it will at least warn you when one doesn't:
-
-``` 
-$(brew --prefix openssl@3)/bin/openssl pkcs12 -export -inkey client.key -in client.crt -certfile CA.crt \
-  -out client.p12 -keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256 -iter 100000 
-```  
-
-Verify what you actually got, rather than trusting the flags:
-
-``` 
-openssl pkcs12 -in client.p12 -info -nokeys 
-PKCS7 Encrypted data: PBES2, PBKDF2, AES-256-CBC, Iteration 100000, PRF hmacWithSHA256 
-Shrouded Keybag: PBES2, PBKDF2, AES-256-CBC, Iteration 100000, PRF hmacWithSHA256 
-```  
-
 # Mutual-SSL
 ## Motivation: 
 * Why do we need ssl/tls?  
@@ -180,11 +163,32 @@ Enter Export Password:
 Verifying - Enter Export Password:
 ```  
 
-Note: the export password is the only thing protecting the client's private key in this file, and the defaults are weak. On macOS system LibreSSL 3.3.6 this exact command produces ``` pbeWithSHA1And40BitRC2-CBC ``` for the certificate bag and ``` pbeWithSHA1And3-KeyTripleDES-CBC ``` for the key, both at 2048 iterations — 40-bit RC2 is not meaningful protection. OpenSSL 3.x defaults to PBES2 with AES-256-CBC, but still only 2048 iterations. For anything you care about, ask for it explicitly:
+Note: the export password is the only thing protecting the client's private key in this file, and the defaults are weak. On the macOS system LibreSSL 3.3.6 this guide assumes, the command above produces ``` pbeWithSHA1And40BitRC2-CBC ``` for the certificate bag and ``` pbeWithSHA1And3-KeyTripleDES-CBC ``` for the key, both at 2048 iterations. 40-bit RC2 is not meaningful protection.
+
+Ask for something better explicitly. ``` -keypbe ``` and ``` -certpbe ``` are honoured by both toolchains:
 
 ``` 
 openssl pkcs12 -export -inkey client.key -in client.crt -certfile CA.crt -out client.p12 \
-  -keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256 -iter 100000 
+  -keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256 
+```  
+
+Two LibreSSL-specific traps. ``` -iter ``` is not supported at all — add it and the command exits ``` unknown option ``` and writes no file, so raise the iteration count only under an OpenSSL 3.x binary (``` $(brew --prefix openssl@3)/bin/openssl ... -iter 100000 ```). And ``` -aes256 ``` is *accepted and silently ignored* — it looks like it hardened the file and it did nothing. OpenSSL at least warns (``` output encryption option -aes256 ignored with -export ```).
+
+The second trap matters more, because it makes a correctly hardened file look like a failure: LibreSSL's own ``` -info ``` cannot name PBES2 algorithms, and prints the bag type where the algorithm should be.
+
+``` 
+openssl pkcs12 -in client.p12 -info -nokeys           # LibreSSL — tells you nothing 
+PKCS7 Encrypted data: Certificate bag 
+Shrouded Keybag: Bag Attributes 
+```  
+
+Verify with OpenSSL 3.x instead. It reads the same file and names what LibreSSL actually wrote:
+
+``` 
+$(brew --prefix openssl@3)/bin/openssl pkcs12 -in client.p12 -info -nokeys 
+MAC: sha256, Iteration 2048 
+PKCS7 Encrypted data: PBES2, PBKDF2, AES-256-CBC, Iteration 2048, PRF hmacWithSHA1 
+Shrouded Keybag: PBES2, PBKDF2, AES-256-CBC, Iteration 2048, PRF hmacWithSHA1 
 ```  
 
 * See what we’ve got:  
