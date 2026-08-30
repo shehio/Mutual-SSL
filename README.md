@@ -1,10 +1,27 @@
+Note: the export password is the only thing protecting the client's private key in this file, and the defaults are weak. On the macOS system LibreSSL 3.3.6 this guide assumes, the command above produces ``` pbeWithSHA1And40BitRC2-CBC ``` for the certificate bag and ``` pbeWithSHA1And3-KeyTripleDES-CBC ``` for the key, both at 2048 iterations. 40-bit RC2 is not meaningful protection.
+
+Worse, you cannot fix it from LibreSSL. ``` -keypbe ```, ``` -certpbe ``` and ``` -iter ``` are not supported (``` -iter ``` exits with ``` unknown option ```), and ``` -aes256 -macalg sha256 ``` is *accepted and silently ignored* — the output is still 40-bit RC2 at 2048 iterations, with no warning. Do this step with a real OpenSSL 3.x instead, where the flags take effect and it will at least warn you when one doesn't:
+
+``` 
+$(brew --prefix openssl@3)/bin/openssl pkcs12 -export -inkey client.key -in client.crt -certfile CA.crt \
+  -out client.p12 -keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256 -iter 100000 
+```  
+
+Verify what you actually got, rather than trusting the flags:
+
+``` 
+openssl pkcs12 -in client.p12 -info -nokeys 
+PKCS7 Encrypted data: PBES2, PBKDF2, AES-256-CBC, Iteration 100000, PRF hmacWithSHA256 
+Shrouded Keybag: PBES2, PBKDF2, AES-256-CBC, Iteration 100000, PRF hmacWithSHA256 
+```  
+
 # Mutual-SSL
 ## Motivation: 
 * Why do we need ssl/tls?  
 Integrity, and confidentiality. In other words: What being said isn’t tampered (by a man in the middle) with, and to ensure that a party is really who he is claiming to be. 
  
 * What’s the difference between ssl/tls and https?  
-SSL(secure socket layer) or TLS (transport layer security) operate on the transport layer in the OSI model, they can work with http or any other compatible protocol, https is http + ssl/tls. 
+SSL(secure socket layer) or TLS (transport layer security) run on top of a reliable transport, in practice TCP, and sit below the application protocol. The name is misleading: TLS is not itself the transport layer, it layers over it, which is why it can wrap http or any other compatible protocol without those protocols knowing. https is http + ssl/tls. 
  
 * What’s the difference between ssl and tls?  
 TLS is the successor of SSL. 
@@ -39,7 +56,7 @@ Note: ``` -nodes ``` leaves CA.key unencrypted on disk. That is fine for a throw
 
 * *req* : certificate generating command in openssl.  
 * *nodes* : if this option is specified then if a private key is created it will not be encrypted.  
-* *keyform* : either PEM or DER.  
+* *keyform* : the format of an **input** key passed with ``` -key ```. It has no effect here, because ``` -newkey ``` generates the key rather than reading one — pass ``` -keyform DER ``` to the command above and it still exits 0 and still writes a PEM key. Output format is controlled by ``` -outform ```.  
 * *x509* : this option outputs a self signed certificate instead of a certificate request. This is typically used to generate a test certificate or a self signed root CA.  It has properties like:   **days** until expiration or **outform** either PEM or DER.  
 * *sha256* : sign with SHA-256. Older openssl versions defaulted to SHA-1, which browsers no longer accept.  
 
@@ -163,6 +180,13 @@ Enter Export Password:
 Verifying - Enter Export Password:
 ```  
 
+Note: the export password is the only thing protecting the client's private key in this file, and the defaults are weak. On macOS system LibreSSL 3.3.6 this exact command produces ``` pbeWithSHA1And40BitRC2-CBC ``` for the certificate bag and ``` pbeWithSHA1And3-KeyTripleDES-CBC ``` for the key, both at 2048 iterations — 40-bit RC2 is not meaningful protection. OpenSSL 3.x defaults to PBES2 with AES-256-CBC, but still only 2048 iterations. For anything you care about, ask for it explicitly:
+
+``` 
+openssl pkcs12 -export -inkey client.key -in client.crt -certfile CA.crt -out client.p12 \
+  -keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256 -iter 100000 
+```  
+
 * See what we’ve got:  
 
 ``` 
@@ -282,19 +306,27 @@ Equivalent to adding the p12 file to the certificates in the browser: import the
 ```
 keytool -importkeystore -destkeystore keystore.jks -srckeystore client.p12 -srcstoretype pkcs12 
 ```  
+
+Two notes on that command. First, it is usually unnecessary: ``` client.p12 ``` is already a PKCS#12 keystore, and Java reads PKCS#12 directly — point your client at it with ``` -Djavax.net.ssl.keyStoreType=pkcs12 ``` and skip this step. Second, without ``` -deststoretype ``` the output type is whatever the JDK default is, which is not what the ``` .jks ``` name suggests: on the Java 8 this guide assumes you get a real JKS store, a proprietary format deprecated since JDK 9; on JDK 9+ you get a PKCS#12 store that is merely *named* ``` .jks ```. If you do want the conversion, say which one you mean:
+
+``` 
+keytool -importkeystore -destkeystore keystore.p12 -deststoretype pkcs12 -srckeystore client.p12 -srcstoretype pkcs12 
+```  
+
+If you are on a modern OpenSSL and an old JDK, that JDK may not read a PBES2/AES-256 ``` .p12 ``` at all; ``` -legacy ``` on the openssl side produces one it can.  
 ## Index: 
 * In cryptography, X.509 is an important standard for a public key infrastructure (PKI) to manage digital certificates[1] and public-key encryption and a key part of the Transport Layer Security protocol used to secure web and email communication 
 * A public key infrastructure (PKI) is a set of roles, policies, and procedures needed to create, manage, distribute, use, store, and revoke digital certificates[1] and manage public-key encryption. The purpose of a PKI is to facilitate the secure electronic transfer of information for a range of network activities such as e-commerce, internet banking and confidential email. 
 * Difference between PEM and DER is that the first encodes in base64 (it's an encoding, not encryption), while the latter encodes in binary, the default format in openssl is PEM. 
 * PKCS#12 or PFX format is a binary format for storing the server certificate, any intermediate certificates, and the private key into a single encryptable file.  
-* The default trust store for java is for java 8, and on mac: 
+* The default trust store, for Java 8 on mac (JDK 9 and later dropped the ``` jre/ ``` segment — the path is ``` $JAVA_HOME/lib/security/cacerts ```): 
 
 ``` 
 /Library/Java/JavaVirtualMachines/jdk1.8.0_74.jdk/Contents/Home/jre/lib/security/cacerts 
 ```   
 note that:  
 ``` 
-JAVAHOME=/Library/Java/JavaVirtualMachines/jdk1.8.0_74.jdk/Contents/Home
+JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk1.8.0_74.jdk/Contents/Home
 ```  
 
 ## References: 
