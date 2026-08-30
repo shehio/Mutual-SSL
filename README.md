@@ -4,7 +4,7 @@
 Integrity, and confidentiality. In other words: What being said isn’t tampered (by a man in the middle) with, and to ensure that a party is really who he is claiming to be. 
  
 * What’s the difference between ssl/tls and https?  
-SSL(secure socket layer) or TLS (transport layer security) operate on the transport layer in the OSI model, they can work with http or any other compatible protocol, https is http + ssl/tls. 
+SSL(secure socket layer) or TLS (transport layer security) run on top of a reliable transport, in practice TCP, and sit below the application protocol. The name is misleading: TLS is not itself the transport layer, it layers over it, which is why it can wrap http or any other compatible protocol without those protocols knowing. https is http + ssl/tls. 
  
 * What’s the difference between ssl and tls?  
 TLS is the successor of SSL. 
@@ -33,11 +33,13 @@ Let’s work in an empty directory (say: ~/ssl_keys)
 openssl req -newkey rsa:2048 -sha256 -nodes -keyform PEM -keyout CA.key -x509 -days 365 -outform PEM -out CA.crt 
 ```
 
+Note: ``` -nodes ``` leaves CA.key unencrypted on disk. That is fine for a throwaway lab CA like this one, and it is why every command below can run without a passphrase prompt. Do not do it for a CA you actually rely on: drop ``` -nodes ``` there and the key is encrypted with a passphrase you are asked for at signing time.  
+
 ### options meaning:
 
 * *req* : certificate generating command in openssl.  
 * *nodes* : if this option is specified then if a private key is created it will not be encrypted.  
-* *keyform* : either PEM or DER.  
+* *keyform* : the format of an **input** key passed with ``` -key ```. It has no effect here, because ``` -newkey ``` generates the key rather than reading one — pass ``` -keyform DER ``` to the command above and it still exits 0 and still writes a PEM key. Output format is controlled by ``` -outform ```.  
 * *x509* : this option outputs a self signed certificate instead of a certificate request. This is typically used to generate a test certificate or a self signed root CA.  It has properties like:   **days** until expiration or **outform** either PEM or DER.  
 * *sha256* : sign with SHA-256. Older openssl versions defaulted to SHA-1, which browsers no longer accept.  
 
@@ -77,7 +79,7 @@ openssl genrsa -out server.key 2048
 openssl req -new -key server.key -out server.req 
 ```  
 
-Note: modern browsers ignore the Common Name and require a subjectAltName extension matching the host. If your openssl is 1.1.1 or newer, add ``` -addext "subjectAltName = DNS:your.host.name" ``` (or ``` IP:x.x.x.x ```) to the command above.  
+Note: modern browsers ignore the Common Name and require a subjectAltName extension matching the host. A request only *asks* for extensions; ``` openssl x509 -req ``` does not carry them into the certificate it signs. The subjectAltName has to be supplied again at signing time, which is what the extension file in the next step is for.  
 
 * See what we’ve got now:  
 
@@ -86,17 +88,36 @@ ls
 CA.crt  CA.key  server.key  server.req 
 ```  
 
-* Actually sign the server key by the CA:  
+* Write down the extensions the signed certificate has to carry. Without this file the certificate comes out with no subjectAltName and no basicConstraints, and modern clients reject it:  
+
+``` 
+cat > server.ext <<'EOF'
+basicConstraints = CA:FALSE
+keyUsage = digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:your.host.name
+EOF
+```  
+
+* Actually sign the server key by the CA (``` -extfile ``` is what puts the extensions above into the certificate):  
 
 ```
-openssl x509 -req -sha256 -in server.req -CA CA.crt -CAkey CA.key -set_serial 0x3E8 -days 365 -outform PEM -out server.crt 
+openssl x509 -req -sha256 -extfile server.ext -in server.req -CA CA.crt -CAkey CA.key -set_serial 0x3E8 -days 365 -outform PEM -out server.crt 
+```  
+
+Note: OpenSSL 3.x also has ``` -copy_extensions=copy ```, which copies the extensions out of the request instead. It is shorter, but LibreSSL — the ``` openssl ``` that ships with macOS — does not have the flag, and copying whatever the request asked for lets a request grant itself extensions the CA never intended (``` basicConstraints = CA:TRUE ``` among them). ``` -extfile ``` works on both and keeps the CA deciding what it issues.  
+
+* Check that the extensions really made it in:  
+
+``` 
+openssl x509 -in server.crt -noout -text 
 ```  
 
 * See what we’ve got now:  
 
 ``` 
 ls
-CA.crt  CA.key server.crt  server.key  server.req  
+CA.crt  CA.key  server.crt  server.ext  server.key  server.req  
 ```  
 
 * Do the same for the client as for the server, create the key:  
@@ -111,17 +132,27 @@ openssl genrsa -out client.key 2048
 openssl req -new -key client.key -out client.req 
 ```
 
+* Write the client’s extension file. Same idea as the server’s, with ``` clientAuth ``` instead of ``` serverAuth ``` and no subjectAltName, since a client certificate is not matched against a hostname:  
+
+``` 
+cat > client.ext <<'EOF'
+basicConstraints = CA:FALSE
+keyUsage = digitalSignature, keyEncipherment
+extendedKeyUsage = clientAuth
+EOF
+```  
+
 * And sign the client request by the CA (note the different serial number, two certificates issued by the same CA must not share one):  
 
 ``` 
-openssl x509 -req -sha256 -in client.req -CA CA.crt -CAkey CA.key -set_serial 0x3E9 -days 365 -outform PEM -out client.crt 
+openssl x509 -req -sha256 -extfile client.ext -in client.req -CA CA.crt -CAkey CA.key -set_serial 0x3E9 -days 365 -outform PEM -out client.crt 
 ```
 
 * See what we’ve got:  
 
 ``` 
 ls 
-CA.crt  CA.key  client.crt  client.key  client.req  server.crt  server.key  server.req 
+CA.crt  CA.key  client.crt  client.ext  client.key  client.req  server.crt  server.ext  server.key  server.req 
 ```  
 
 * Generate the p12 (or pkcs12) file (compact file containing the private key, the client certificate, and the CA certificate): 
@@ -132,11 +163,39 @@ Enter Export Password:
 Verifying - Enter Export Password:
 ```  
 
+Note: the export password is the only thing protecting the client's private key in this file, and the defaults are weak. On the macOS system LibreSSL 3.3.6 this guide assumes, the command above produces ``` pbeWithSHA1And40BitRC2-CBC ``` for the certificate bag and ``` pbeWithSHA1And3-KeyTripleDES-CBC ``` for the key, both at 2048 iterations. 40-bit RC2 is not meaningful protection.
+
+Ask for something better explicitly. ``` -keypbe ``` and ``` -certpbe ``` are honoured by both toolchains:
+
+``` 
+openssl pkcs12 -export -inkey client.key -in client.crt -certfile CA.crt -out client.p12 \
+  -keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256 
+```  
+
+Two LibreSSL-specific traps. ``` -iter ``` is not supported at all — add it and the command exits ``` unknown option ``` and writes no file, so raise the iteration count only under an OpenSSL 3.x binary (``` $(brew --prefix openssl@3)/bin/openssl ... -iter 100000 ```). And ``` -aes256 ``` is *accepted and silently ignored* — it looks like it hardened the file and it did nothing. OpenSSL at least warns (``` output encryption option -aes256 ignored with -export ```).
+
+The second trap matters more, because it makes a correctly hardened file look like a failure: LibreSSL's own ``` -info ``` cannot name PBES2 algorithms, and prints the bag type where the algorithm should be.
+
+``` 
+openssl pkcs12 -in client.p12 -info -nokeys           # LibreSSL — tells you nothing 
+PKCS7 Encrypted data: Certificate bag 
+Shrouded Keybag: Bag Attributes 
+```  
+
+Verify with OpenSSL 3.x instead. It reads the same file and names what LibreSSL actually wrote:
+
+``` 
+$(brew --prefix openssl@3)/bin/openssl pkcs12 -in client.p12 -info -nokeys 
+MAC: sha256, Iteration 2048 
+PKCS7 Encrypted data: PBES2, PBKDF2, AES-256-CBC, Iteration 2048, PRF hmacWithSHA1 
+Shrouded Keybag: PBES2, PBKDF2, AES-256-CBC, Iteration 2048, PRF hmacWithSHA1 
+```  
+
 * See what we’ve got:  
 
 ``` 
 ls 
-CA.crt  CA.key  client.crt  client.key  client.p12  client.req  server.crt  server.key  server.req 
+CA.crt  CA.key  client.crt  client.ext  client.key  client.p12  client.req  server.crt  server.ext  server.key  server.req 
 ```  
 
 ## Spinning up an EC2 instance: 
@@ -202,28 +261,12 @@ make-ssl-cert generate-default-snakeoil --force-overwrite
 ```  
 
 ## Configuring Apache for mutual ssl: 
-* Copy the server key pair and the CA to our ec2 instance.  
-Note: We don’t need the requests any more, and even the private key for the certificate (we only used it to sign new certificates).  
+* Copy the server key pair (server.crt and server.key) and the CA **certificate** (CA.crt) to our ec2 instance.  
+Note: We don’t need the requests any more, and CA.key does not go on this machine either. It is the root of trust for everything here — whoever holds it can issue a certificate that every client in this setup will trust — so it stays on the machine you sign from, which is not the box facing the internet. Apache never needs it: it proves its own identity with server.key, and it only needs CA.crt to verify the certificates clients present.  
 I like to use the app cyberduck to transfer my keys around, otherwise use secure copy using your ec2 instance key.  
-* Change the keys, and the certs, for apache: 
-For starters let's use the root certificate, by it’s own without using any certificates chain. Actually to use the Root CA’s certificate, we’ll need it’s private key, so copy it as well. 
 Note: I copied the keys into the home directory for ubuntu.  
  
-* Modify those properties into the sites-available:  
-
-``` 
-SSLCertificateFile /home/ubuntu/CA.crt 
-SSLCertificateKeyFile /home/ubuntu/CA.key 
-```  
-* And as always, restart the server:
-
-```
-service apache2 restart  
-```  
-
-We can trust the address from the web browser, if we add the CA.crt from the web browser (chrome may still refuse to trust it, e.g. if the certificate was signed with sha1 or lacks a matching subjectAltName: more on that in the reference)  
-
-* Now, let’s use https (ssl) using the server key, experiencing the certificate chaining here by modifying the same properties again in ``` /etc/apache2/sites-enabled/default-ssl.conf ```, and add the CA:    
+* Change the keys, and the certs, for apache, by modifying these properties in ``` /etc/apache2/sites-enabled/default-ssl.conf ```. The server presents its own certificate and CA.crt is what the chain is built and verified against:  
 
 ``` 
 SSLCertificateFile /home/ubuntu/server.crt 
@@ -231,11 +274,13 @@ SSLCertificateKeyFile /home/ubuntu/server.key
 SSLCACertificateFile /home/ubuntu/CA.crt 
 ```  
 
-* Restart the server as usual:  
+* And as always, restart the server:
 
-``` 
-service apache2 restart 
+```
+service apache2 restart  
 ```  
+
+We can trust the address from the web browser, if we add the CA.crt from the web browser (chrome may still refuse to trust it, e.g. if the certificate was signed with sha1 or lacks a matching subjectAltName: more on that in the reference)  
 
 Then give it a visit from your browser, and shall be working again.  
  
@@ -265,19 +310,27 @@ Equivalent to adding the p12 file to the certificates in the browser: import the
 ```
 keytool -importkeystore -destkeystore keystore.jks -srckeystore client.p12 -srcstoretype pkcs12 
 ```  
+
+Two notes on that command. First, it is usually unnecessary: ``` client.p12 ``` is already a PKCS#12 keystore, and Java reads PKCS#12 directly — point your client at it with ``` -Djavax.net.ssl.keyStoreType=pkcs12 ``` and skip this step. Second, without ``` -deststoretype ``` the output type is whatever the JDK default is, which is not what the ``` .jks ``` name suggests: on the Java 8 this guide assumes you get a real JKS store, a proprietary format deprecated since JDK 9; on JDK 9+ you get a PKCS#12 store that is merely *named* ``` .jks ```. If you do want the conversion, say which one you mean:
+
+``` 
+keytool -importkeystore -destkeystore keystore.p12 -deststoretype pkcs12 -srckeystore client.p12 -srcstoretype pkcs12 
+```  
+
+If you are on a modern OpenSSL and an old JDK, that JDK may not read a PBES2/AES-256 ``` .p12 ``` at all; ``` -legacy ``` on the openssl side produces one it can.  
 ## Index: 
 * In cryptography, X.509 is an important standard for a public key infrastructure (PKI) to manage digital certificates[1] and public-key encryption and a key part of the Transport Layer Security protocol used to secure web and email communication 
 * A public key infrastructure (PKI) is a set of roles, policies, and procedures needed to create, manage, distribute, use, store, and revoke digital certificates[1] and manage public-key encryption. The purpose of a PKI is to facilitate the secure electronic transfer of information for a range of network activities such as e-commerce, internet banking and confidential email. 
 * Difference between PEM and DER is that the first encodes in base64 (it's an encoding, not encryption), while the latter encodes in binary, the default format in openssl is PEM. 
 * PKCS#12 or PFX format is a binary format for storing the server certificate, any intermediate certificates, and the private key into a single encryptable file.  
-* The default trust store for java is for java 8, and on mac: 
+* The default trust store, for Java 8 on mac (JDK 9 and later dropped the ``` jre/ ``` segment — the path is ``` $JAVA_HOME/lib/security/cacerts ```): 
 
 ``` 
 /Library/Java/JavaVirtualMachines/jdk1.8.0_74.jdk/Contents/Home/jre/lib/security/cacerts 
 ```   
 note that:  
 ``` 
-JAVAHOME=/Library/Java/JavaVirtualMachines/jdk1.8.0_74.jdk/Contents/Home
+JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk1.8.0_74.jdk/Contents/Home
 ```  
 
 ## References: 
