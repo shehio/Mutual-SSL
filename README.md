@@ -252,6 +252,8 @@ SSLCACertificateFile /home/ubuntu/CA.crt
 service apache2 restart 
 ```  
 This shan’t be reachable unless you import the p12 file to your browser, you can do so in chrome from settings and in your certificates, you can import client.p12 file. 
+
+Note: on a mac, chrome imports the file into Keychain Access. If it refuses client.p12 with a wrong password or MAC error although the password is right, the file was made by OpenSSL 3.x, whose default encryption older macOS versions can't read. Create client.p12 again with ``` -legacy ``` added to the ``` openssl pkcs12 -export ``` command. Java 8 before update 301 needs the same.  
  
 ### How does this fit into Java?  
 ### One way ssl:   
