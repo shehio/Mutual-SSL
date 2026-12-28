@@ -172,6 +172,8 @@ openssl pkcs12 -export -inkey client.key -in client.crt -certfile CA.crt -out cl
   -keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256 
 ```  
 
+Note: use this file with Java or on Linux. The macOS keychain, and so chrome on a mac, can't read it (tested on macOS 26.7): the import fails with a MAC or wrong password error although the password is right. For the browser import further down on a mac, use the file from the plain command above, with a strong password.  
+
 Two LibreSSL-specific traps. ``` -iter ``` is not supported at all — add it and the command exits ``` unknown option ``` and writes no file, so raise the iteration count only under an OpenSSL 3.x binary (``` $(brew --prefix openssl@3)/bin/openssl ... -iter 100000 ```). And ``` -aes256 ``` is *accepted and silently ignored* — it looks like it hardened the file and it did nothing. OpenSSL at least warns (``` output encryption option -aes256 ignored with -export ```).
 
 The second trap matters more, because it makes a correctly hardened file look like a failure: LibreSSL's own ``` -info ``` cannot name PBES2 algorithms, and prints the bag type where the algorithm should be.
